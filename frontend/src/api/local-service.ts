@@ -67,11 +67,15 @@ export function runAction(key: string, id: number, action: string): ActionResult
     }
   }
   const lastStatus = meta.statuses[meta.statuses.length - 1]
+  const isNegative = NEGATIVE_ACTIONS.some((verb) => action.startsWith(verb))
+  const stamp = new Date().toISOString()
   const updated: EntryRow = {
     ...rows[index],
     status: target,
     pending: target !== lastStatus && target !== '已确认',
-    abnormal: NEGATIVE_ACTIONS.some((verb) => action.startsWith(verb)),
+    abnormal: isNegative,
+    // 单条撤回同样留下撤回凭证，便于部署核验入口区分撤回旧证据与新确认证据。
+    ...(isNegative ? { 撤回批次: `SINGLE-${stamp.slice(0, 10)}`, 撤回时刻: stamp } : {}),
   }
   const next = [...rows]
   next[index] = updated

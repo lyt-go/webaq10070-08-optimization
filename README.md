@@ -70,3 +70,34 @@ npm run build
 - 状态流转由 `local-service.ts` 统一落盘，模块级字段校验和动作规则在
   `frontend/src/domain/<模块>.ts`，共享页面不写业务判断。
 - 想回到初始数据：清掉浏览器里 `build-trace-desk:entries` 这一项，或调用 `resetModule(模块)`。
+
+## 签名验证批量撤回（可恢复任务）
+
+签名验证模块的批量撤回由 `frontend/src/api/batch-rollback.ts` 驱动，与其它模块的
+同步批量撤回分开，解决大批量撤回时主线程被反复落盘卡住、进度不可见、离开页面无法
+续办的问题：
+
+- **受理范围冻结**：在列表勾选「已确认」记录发起撤回，批次快照（独立 localStorage key
+  `build-trace-desk:batch-jobs`）立即冻结这批 id。之后筛选、滚动、切到其它模块，
+  甚至另一个窗口又确认了同产物的新验证，都不会改变本批受理范围。
+- **分块合并落盘 + 实时进度**：每条撤回只改内存，每 25 条合并写一次盘，分块间让出
+  主线程（见 `data/local-store.ts` 的写入合并与 `notifyChange` 订阅）。页面顶部进度条
+  与任务面板随分块推进刷新，处理期间可随时切换模块核对构建产物。
+- **可恢复续办**：撤回途中离开页面（`pagehide` 自动暂停）或出现部分失败，任务以
+  `paused/failed` 持久化。再打开签名页可一键续办，只处理未经实际撤回（非 `succeeded`
+  且当前仍为「已确认」）的记录；已撤回的记录靠状态幂等兜底，绝不重复处理。
+- **新旧证据区分**：每条实际撤回的记录写入 `撤回批次`（批次号）与 `撤回时刻`。
+  部署验证模块顶部的证据面板（`components/DeployEvidencePanel.vue` +
+  `domain/sign.ts` 的 `buildDeployEvidence`）按签名对象聚合，带批次号的撤回旧证据
+  不计入核验资格，随后独立确认、不带批次号的新证据继续按原资格呈现。
+- **结果可查回**：撤回完成 / 部分失败都写入审计日志模块（操作名称「批量撤回完成 /
+  批量撤回部分失败」），失败原因、逐事件日志与每条结果保留在任务面板，可展开核对。
+
+集成验证在 `frontend/tests/`，用 esbuild 打包真实模块、以 localStorage/window mock
+在 Node 中运行：
+
+```bash
+cd frontend
+npm run test:batch
+```
+

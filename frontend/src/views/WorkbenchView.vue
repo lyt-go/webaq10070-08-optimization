@@ -18,11 +18,62 @@
         <button class="btn" data-testid="batch-confirm" type="button" @click="batchConfirmAll" :disabled="batchPending === 0">
           批量确认({{ batchPending }})
         </button>
-        <button class="btn ghost" data-testid="batch-rollback" type="button" @click="batchRollbackAll" :disabled="confirmedCount === 0">
+        <button
+          v-if="!isSign"
+          class="btn ghost"
+          data-testid="batch-rollback"
+          type="button"
+          @click="batchRollbackAll"
+          :disabled="confirmedCount === 0"
+        >
           批量撤回({{ confirmedCount }})
+        </button>
+        <button
+          v-else
+          class="btn ghost"
+          data-testid="batch-rollback"
+          type="button"
+          @click="startSelectedRollback"
+          :disabled="selectedIds.size === 0 || hasActiveRollback"
+        >
+          批量撤回所选({{ selectedIds.size }})
         </button>
       </div>
     </header>
+
+    <!-- 撤回任务实时进度条：批次在后台分块推进时也能看到办理进度 -->
+    <div v-if="activeProgress" class="batch-live" data-testid="batch-live-progress">
+      <div class="batch-live-head">
+        <strong class="mono">{{ activeProgress.jobId }}</strong>
+        <span class="badge" :class="activeProgress.state === 'running' ? 'badge-blue' : 'badge-yellow'">
+          {{ activeProgress.state === 'running' ? '处理中' : '已暂停' }}
+        </span>
+        <span>
+          已撤回 {{ activeProgress.succeeded }} / {{ activeProgress.total }}
+          <template v-if="activeProgress.failed"> · 失败 {{ activeProgress.failed }}</template>
+        </span>
+      </div>
+      <div class="progress-wrap">
+        <div
+          class="progress-bar bar-green"
+          :style="{ width: livePercent + '%' }"
+          role="progressbar"
+          :aria-valuenow="livePercent"
+          aria-valuemin="0"
+          aria-valuemax="100"
+        ></div>
+      </div>
+    </div>
+
+    <BatchJobPanel
+      v-if="isSign && batchJobs.length"
+      :jobs="batchJobs"
+      @resume="resumeRollback"
+      @pause="pauseRollback"
+      @dismiss="dismissRollback"
+    />
+
+    <DeployEvidencePanel v-if="isDeploy" :sign-rows="signRowsForDeploy" />
 
     <details class="cross-module-panel" v-if="crossModuleData.length">
       <summary>跨模块关联数据</summary>
@@ -55,18 +106,55 @@
       <button class="btn ghost" data-testid="reset" type="button" @click="resetFilters">重置条件</button>
     </form>
 
+    <!-- 选择提示：勾选范围只来自当前查询结果，发起后即冻结，后续筛选不影响受理范围 -->
+    <p v-if="isSign" class="selection-hint" data-testid="selection-hint">
+      已勾选 <strong>{{ selectedIds.size }}</strong> 条「已确认」记录；受理范围在发起撤回时冻结，
+      切换筛选或翻到其它模块核对产物都不会改变它。
+    </p>
+
     <div class="table-scroll"><table class="data-table">
       <thead>
         <tr>
+          <th v-if="isSign" class="select-cell">
+            <input
+              type="checkbox"
+              data-testid="select-all"
+              :checked="allVisibleSelected"
+              :indeterminate.prop="someVisibleSelected && !allVisibleSelected"
+              @change="toggleSelectAll"
+              aria-label="全选当前可见的已确认记录"
+            />
+          </th>
           <th v-for="column in meta.fields" :key="column">{{ column }}</th>
           <th>当前状态</th>
           <th>可执行动作</th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)">
+        <tr
+          v-for="row in rows"
+          :key="String(row.id)"
+          :data-testid="`row-${row.id}`"
+          :data-status="String(row.status)"
+          :data-selected="isSign && selectedIds.has(Number(row.id))"
+        >
+          <td v-if="isSign" class="select-cell">
+            <input
+              v-if="String(row.status) === '已确认'"
+              type="checkbox"
+              :data-testid="`select-row-${row.id}`"
+              :value="Number(row.id)"
+              v-model="selectedChecks"
+            />
+            <span v-else class="select-disabled" title="仅已确认记录可纳入撤回批次">—</span>
+          </td>
           <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
-          <td>{{ row.status }}</td>
+          <td>
+            {{ row.status }}
+            <span v-if="isSign && row['撤回批次']" class="badge badge-gray withdraw-batch" :data-testid="`batch-tag-${row.id}`">
+              撤回批次 {{ row['撤回批次'] }}
+            </span>
+          </td>
           <td class="row-actions">
             <button
               v-for="action in meta.actions"
@@ -81,7 +169,7 @@
           </td>
         </tr>
         <tr v-if="!rows.length">
-          <td :colspan="meta.fields.length + 2" class="empty-state">
+          <td :colspan="meta.fields.length + 2 + (isSign ? 1 : 0)" class="empty-state">
             暂无{{ meta.name }}数据，可先登记{{ meta.entity }}
           </td>
         </tr>
@@ -112,7 +200,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import {
   createEntry,
@@ -124,11 +212,28 @@ import {
   batchConfirm,
   batchRollback,
 } from '@/api/local-service'
-import { listRows } from '@/data/local-store'
+import {
+  listJobs,
+  removeJob,
+  type BatchJob,
+} from '@/data/batch-store'
+import {
+  getBatchProgress,
+  pauseBatchRollback,
+  resumeBatchRollback,
+  startBatchRollback,
+  type BatchRollbackProgress,
+} from '@/api/batch-rollback'
+import { listRows, subscribe } from '@/data/local-store'
 import type { EntryRow } from '@/data/types'
+import BatchJobPanel from '@/components/BatchJobPanel.vue'
+import DeployEvidencePanel from '@/components/DeployEvidencePanel.vue'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
+const isSign = props.moduleKey === 'sign'
+const isDeploy = props.moduleKey === 'deploy'
+
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
@@ -137,6 +242,78 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+
+// ===== 撤回批次勾选（仅签名验证模块） =====
+// selectedChecks 绑定复选框，selectedIds 派生为冻结前的受理范围；
+// 发起任务后这批 id 由任务快照持有，与当前可见行彻底解耦。
+const selectedChecks = ref<number[]>([])
+const selectedIds = computed(() => new Set(selectedChecks.value.map((id) => Number(id))))
+const selectableVisible = computed(() => rows.value.filter((row) => String(row.status) === '已确认'))
+const allVisibleSelected = computed(
+  () => selectableVisible.value.length > 0 && selectableVisible.value.every((row) => selectedIds.value.has(Number(row.id))),
+)
+const someVisibleSelected = computed(() => selectableVisible.value.some((row) => selectedIds.value.has(Number(row.id))))
+
+const batchJobs = ref<BatchJob[]>([])
+const activeProgress = ref<BatchRollbackProgress | null>(null)
+const hasActiveRollback = computed(() => activeProgress.value !== null)
+const livePercent = computed(() => {
+  const progress = activeProgress.value
+  if (!progress || progress.total === 0) return 0
+  return Math.round(((progress.succeeded + progress.failed) / progress.total) * 100)
+})
+
+function refreshBatchState() {
+  if (!isSign) return
+  batchJobs.value = listJobs(props.moduleKey)
+  activeProgress.value = getBatchProgress(props.moduleKey)
+}
+
+function toggleSelectAll() {
+  const visibleIds = selectableVisible.value.map((row) => Number(row.id))
+  if (allVisibleSelected.value) {
+    const visibleSet = new Set(visibleIds)
+    selectedChecks.value = selectedChecks.value.filter((id) => !visibleSet.has(Number(id)))
+  } else {
+    const merged = new Set([...selectedChecks.value, ...visibleIds])
+    selectedChecks.value = [...merged]
+  }
+}
+
+function startSelectedRollback() {
+  errorMessage.value = ''
+  const ids = [...selectedIds.value]
+  const result = startBatchRollback(props.moduleKey, ids)
+  if (!result.ok) {
+    errorMessage.value = result.message
+    return
+  }
+  // 受理范围已交给任务快照冻结，清空勾选以便审查员继续核对列表。
+  selectedChecks.value = []
+  refreshBatchState()
+}
+
+function pauseRollback(jobId: string) {
+  const result = pauseBatchRollback(props.moduleKey, jobId)
+  if (!result.ok) errorMessage.value = result.message
+  refreshBatchState()
+}
+
+function resumeRollback(jobId: string) {
+  errorMessage.value = ''
+  const result = resumeBatchRollback(props.moduleKey, jobId)
+  if (!result.ok) {
+    errorMessage.value = result.message
+    return
+  }
+  refreshBatchState()
+}
+
+function dismissRollback(jobId: string) {
+  removeJob(props.moduleKey, jobId)
+  refreshBatchState()
+}
+
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -153,6 +330,9 @@ const statusSummary = computed(() =>
 )
 const confirmedCount = computed(() => rows.value.filter(r => r.status === '已确认').length)
 const batchPending = computed(() => rows.value.filter(r => r.status === '待确认').length)
+
+// 部署核验入口直接读取签名验证记录，撤回旧证据与新确认证据由证据面板区分。
+const signRowsForDeploy = computed(() => listRows('sign'))
 
 // 跨模块关联数据展示
 const crossModuleData = computed(() => {
@@ -271,10 +451,46 @@ async function reload() {
     if (current !== requestNumber) return
     rows.value = payload.items
     total.value = payload.total
+    pruneSelection()
+    if (isSign || isDeploy) refreshBatchState()
   } catch (error) {
     if (current === requestNumber) errorMessage.value = error instanceof Error ? error.message : '业务列表读取失败'
   }
 }
 
-onMounted(reload)
+// 记录状态变化（例如撤回成功、另一窗口确认了新验证）后，剔除已经不可选的勾选，
+// 但绝不动任务快照里冻结的受理范围。
+function pruneSelection() {
+  if (!isSign) return
+  const selectable = new Set(
+    rows.value.filter((row) => String(row.status) === '已确认').map((row) => Number(row.id)),
+  )
+  const pruned = selectedChecks.value.filter((id) => selectable.has(Number(id)))
+  if (pruned.length !== selectedChecks.value.length) {
+    selectedChecks.value = pruned
+  }
+}
+
+// 数据层与批次任务的订阅：任务分块推进或其它窗口写入时，列表自动刷新，
+// 审查员回到签名页就能逐条辨别「已撤回 / 仍可复办」。
+let unsubscribe: (() => void) | null = null
+let progressTimer: ReturnType<typeof setInterval> | null = null
+
+onMounted(() => {
+  void reload()
+  refreshBatchState()
+  unsubscribe = subscribe((key) => {
+    if (key === '*' || key === props.moduleKey || (isDeploy && key === 'sign') || key === 'audit') {
+      void reload()
+    }
+    refreshBatchState()
+  })
+  // 任务状态（含进度）是响应式快照，定时同步兜底，保证暂停/恢复即时反映。
+  progressTimer = setInterval(refreshBatchState, 300)
+})
+
+onUnmounted(() => {
+  if (unsubscribe) unsubscribe()
+  if (progressTimer) clearInterval(progressTimer)
+})
 </script>

@@ -74,3 +74,82 @@ export function signsByObject(rows: EntryRow[]): Record<string, number> {
   const d: Record<string, number> = {}; for (const r of rows) { d[String(r['签名对象'] ?? '未知')] = (d[String(r['签名对象'] ?? '未知')] || 0) + 1 }
   return d
 }
+
+// ===== 部署核验入口的签名证据区分 =====
+// 一批撤回进行期间，同一产物可能随后又产生一条独立确认的新验证。
+// 核验入口必须分清：带「撤回批次」的是原批已撤回的旧证据（不可作为核验依据），
+// 不带批次号且当前仍为「已确认」的是随后独立确认的新证据（继续按原资格呈现）。
+export type SignEvidence = {
+  id: number
+  object: string
+  algorithm: string
+  result: string
+  status: string
+  withdrawn: boolean
+  batchId: string
+  withdrawnAt: string
+  confirmedAt: string
+}
+
+export type DeployEvidenceGroup = {
+  object: string
+  evidences: SignEvidence[]
+  /** 当前仍有效的确认证据数（撤回的旧证据不计入） */
+  activeCount: number
+  /** 已撤回的旧证据数 */
+  withdrawnCount: number
+  /** 是否具备部署核验资格：存在至少一条当前有效的已确认证据 */
+  eligible: boolean
+}
+
+export function toSignEvidence(row: EntryRow): SignEvidence {
+  const withdrawn = String(row.status) === '已撤回'
+  return {
+    id: Number(row.id),
+    object: String(row['签名对象'] ?? '未知'),
+    algorithm: String(row['签名算法'] ?? '未知'),
+    result: String(row['验证结果'] ?? ''),
+    status: String(row.status ?? ''),
+    withdrawn,
+    batchId: withdrawn ? String(row['撤回批次'] ?? '') : '',
+    withdrawnAt: withdrawn ? String(row['撤回时刻'] ?? '') : '',
+    confirmedAt: withdrawn ? '' : String(row['登记日期'] ?? ''),
+  }
+}
+
+/**
+ * 按签名对象（即构建产物路径）聚合证据。
+ * 撤回的旧证据与后来独立确认的新证据在同一组里分别列示，
+ * 资格只看当前仍有效的确认证据，撤回不会把同产物的新证据一并否决。
+ */
+export function buildDeployEvidence(rows: EntryRow[]): DeployEvidenceGroup[] {
+  const groups = new Map<string, DeployEvidenceGroup>()
+  for (const row of rows) {
+    const evidence = toSignEvidence(row)
+    let group = groups.get(evidence.object)
+    if (!group) {
+      group = { object: evidence.object, evidences: [], activeCount: 0, withdrawnCount: 0, eligible: false }
+      groups.set(evidence.object, group)
+    }
+    group.evidences.push(evidence)
+    if (evidence.withdrawn) {
+      group.withdrawnCount += 1
+    } else if (evidence.status === '已确认') {
+      group.activeCount += 1
+    }
+  }
+  for (const group of groups.values()) {
+    group.eligible = group.activeCount > 0
+    // 已撤回的旧证据排在后面，新确认的证据排在前面，审查时一眼能分清。
+    group.evidences.sort((a, b) => Number(a.withdrawn) - Number(b.withdrawn) || a.id - b.id)
+  }
+  return [...groups.values()].sort((a, b) => a.object.localeCompare(b.object))
+}
+
+/**
+ * 某条撤回记录是否属于指定批次：用于核验入口把原批撤回证据与
+ * 随后独立确认的新证据明确区分开。
+ */
+export function evidenceFromBatch(row: EntryRow, batchId: string): boolean {
+  return String(row.status) === '已撤回' && String(row['撤回批次'] ?? '') === batchId
+}

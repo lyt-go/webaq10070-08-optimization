@@ -430,3 +430,177 @@ select { appearance: none; background-image: url("data:image/svg+xml,..."); back
 .build-trace-theme .stat-card { border-top-color: var(--accent); }
 .build-trace-theme .btn.primary { background: var(--accent); border-color: var(--accent); }
 /* --- end of global styles --- */
+
+/* ===== 批量撤回任务 ===== */
+.batch-live {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--brand);
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+}
+.batch-live-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.batch-panel,
+.evidence-panel {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+  margin-bottom: 14px;
+}
+.batch-panel-head,
+.evidence-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.batch-panel-head h3,
+.evidence-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.batch-panel-hint,
+.evidence-hint {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0;
+}
+.batch-empty {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 4px 0;
+}
+.job-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  background: #fbfdfb;
+}
+.job-card[data-state="running"] { border-left: 4px solid #2563eb; }
+.job-card[data-state="paused"] { border-left: 4px solid #ca8a04; }
+.job-card[data-state="completed"] { border-left: 4px solid #16a34a; }
+.job-card[data-state="failed"] { border-left: 4px solid #dc2626; }
+.job-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.job-card-head > div { display: flex; align-items: center; gap: 8px; }
+.job-time { color: var(--muted); font-size: 12px; }
+.job-progress { margin: 6px 0; }
+.job-counts { font-size: 13px; margin: 6px 0 0; }
+.job-actions { display: flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
+.job-failures,
+.job-events {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.job-failures summary,
+.job-events summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 600;
+}
+.failure-list,
+.event-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.failure-item {
+  display: flex;
+  gap: 8px;
+  color: #991b1b;
+}
+.event-list li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.event-time { color: var(--muted); font-size: 11px; }
+.event-kind {
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 0 8px;
+  background: #eef2f7;
+}
+.event-item-failed,
+.event-failed { color: #991b1b; }
+.event-item-succeeded,
+.event-completed { color: #166534; }
+
+/* 表格勾选列 */
+.select-cell { width: 40px; text-align: center; }
+.select-cell input { width: 16px; height: 16px; cursor: pointer; }
+.select-disabled { color: #cbd5e1; }
+.selection-hint {
+  font-size: 12px;
+  color: var(--muted);
+  background: #eef2f7;
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin: 0 0 12px;
+}
+tr[data-selected="true"] { background: rgba(37, 99, 235, 0.06); }
+.withdraw-batch { margin-left: 6px; }
+
+/* 部署核验证据面板 */
+.evidence-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+.evidence-card[data-eligible="false"] { background: #fef2f2; }
+.evidence-card[data-eligible="true"] { background: #f6fef8; }
+.evidence-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.evidence-object { font-size: 13px; }
+.evidence-counts { color: var(--muted); font-size: 12px; }
+.evidence-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.evidence-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #fff;
+  border: 1px solid var(--border);
+}
+.evidence-item[data-withdrawn="true"] {
+  opacity: 0.75;
+  background: #f8fafc;
+}
+.evidence-batch { color: #991b1b; }
+.evidence-new { color: #166534; font-weight: 600; }
